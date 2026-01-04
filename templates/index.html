@@ -1,0 +1,125 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Gemini Chatbot (Prototype)</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 20px; }
+      #chat { border: 1px solid #ddd; padding: 12px; height: 400px; overflow: auto; }
+      .msg { margin: 8px 0; }
+      .user { color: #0b6; }
+      .assistant { color: #06b; }
+    </style>
+  </head>
+  <body>
+    <h2>Gemini Chatbot (Prototype)</h2>
+    <div>
+      <form id="uploadForm">
+        <input type="file" id="fileInput" name="file" />
+        <button type="submit">Upload</button>
+      </form>
+      <div id="uploadStatus"></div>
+    </div>
+
+    <hr />
+
+    <div id="chat"></div>
+
+    <form id="chatForm">
+      <input id="msg" autocomplete="off" style="width:70%" />
+      <button type="submit">Send</button>
+    </form>
+
+    <script>
+      const uploadForm = document.getElementById('uploadForm');
+      const fileInput = document.getElementById('fileInput');
+      const uploadStatus = document.getElementById('uploadStatus');
+      uploadForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!fileInput.files.length) return;
+        const fd = new FormData();
+        fd.append('file', fileInput.files[0]);
+        uploadStatus.innerText = 'Uploading...';
+        const r = await fetch('/upload', { method: 'POST', body: fd });
+        const j = await r.json();
+        uploadStatus.innerText = JSON.stringify(j);
+      });
+
+      const chat = document.getElementById('chat');
+      const chatForm = document.getElementById('chatForm');
+      const msgInput = document.getElementById('msg');
+
+      function appendMessage(role, text){
+        const d = document.createElement('div');
+        d.className = 'msg ' + (role === 'user' ? 'user' : 'assistant');
+        d.innerText = (role === 'user' ? 'You: ' : 'Assistant: ') + text;
+        chat.appendChild(d);
+        chat.scrollTop = chat.scrollHeight;
+      }
+
+      function extractTextFromResponse(obj) {
+        try {
+          // If it's a string that contains JSON, try parse
+          if (typeof obj === 'string') {
+            const s = obj.trim();
+            if ((s.startsWith('{') || s.startsWith('['))) {
+              try {
+                obj = JSON.parse(s);
+              } catch (e) {
+                return obj; // plain string, return as-is
+              }
+            } else {
+              return obj;
+            }
+          }
+
+          // obj is now likely an object parsed from JSON or already an object
+          if (!obj) return '';
+          // If it's the server shape { reply: '...' }
+          if (obj.reply && typeof obj.reply === 'string') return obj.reply;
+          // Try common generative shapes
+          if (Array.isArray(obj.candidates) && obj.candidates.length>0) {
+            const cand = obj.candidates[0];
+            if (cand && typeof cand === 'object') {
+              if (typeof cand.content === 'string') return cand.content;
+              if (Array.isArray(cand.content)) {
+                const texts = cand.content.map(p => (p && typeof p === 'object' ? p.text || null : null)).filter(Boolean);
+                if (texts.length) return texts.join('\n');
+              }
+              if (cand.content && typeof cand.content === 'object' && Array.isArray(cand.content.parts)) {
+                const texts = cand.content.parts.map(p => (p && typeof p === 'object' ? p.text || null : null)).filter(Boolean);
+                if (texts.length) return texts.join('\n');
+              }
+            }
+          }
+          if (obj.output && Array.isArray(obj.output.contents) && obj.output.contents.length>0) {
+            const c0 = obj.output.contents[0];
+            if (c0 && typeof c0.text === 'string') return c0.text;
+          }
+          if (Array.isArray(obj.choices) && obj.choices.length>0) {
+            const c = obj.choices[0];
+            if (c && c.message && typeof c.message.content === 'string') return c.message.content;
+            if (c && typeof c.text === 'string') return c.text;
+          }
+
+          // Last resort: stringify
+          try { return JSON.stringify(obj); } catch (e) { return String(obj); }
+        } catch (e) {
+          return String(obj);
+        }
+      }
+
+      chatForm.addEventListener('submit', async (e)=>{
+        e.preventDefault();
+        const text = msgInput.value.trim();
+        if(!text) return;
+        appendMessage('user', text);
+        msgInput.value = '';
+        const resp = await fetch('/chat', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({message: text}) });
+        const j = await resp.json();
+        const displayText = extractTextFromResponse(j.reply || j);
+        appendMessage('assistant', displayText);
+      });
+    </script>
+  </body>
+</html>
